@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin-Only Attendance Tracker</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    
+    <!-- Babel for JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- Recharts (Charting Library) -->
+    <script src="https://unpkg.com/recharts/umd/Recharts.js"></script>
+    
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #f3f4f6; }
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        
+        .fade-in { animation: fadeIn 0.3s ease-in-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo } = React;
+        const { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Cell } = Recharts;
+
+        // --- ICONS ---
+        const Icon = ({ name, size = 20, className = "" }) => {
+            useEffect(() => {
+                lucide.createIcons();
+            }, [name]);
+            return <i data-lucide={name} width={size} height={size} className={className}></i>;
+        };
+
+        // --- MOCK BACKEND / DATA SERVICE layer ---
+        // Simulates a database using LocalStorage
+        
+        const DB_KEYS = {
+            MEMBERS: 'tracker_members',
+            ATTENDANCE: 'tracker_attendance'
+        };
+
+        const generateId = () => Math.random().toString(36).substr(2, 9);
+
+        const DataService = {
+            // -- Member Operations --
+            getMembers: () => {
+                const data = localStorage.getItem(DB_KEYS.MEMBERS);
+                return data ? JSON.parse(data) : [];
+            },
+            saveMember: (member) => {
+                const members = DataService.getMembers();
+                if (member.id) {
+                    // Update
+                    const index = members.findIndex(m => m.id === member.id);
+                    if (index !== -1) members[index] = member;
+                } else {
+                    // Create
+                    members.push({ ...member, id: generateId(), joinedAt: new Date().toISOString() });
+                }
+                localStorage.setItem(DB_KEYS.MEMBERS, JSON.stringify(members));
+                return members;
+            },
+            deleteMember: (id) => {
+                const members = DataService.getMembers().filter(m => m.id !== id);
+                localStorage.setItem(DB_KEYS.MEMBERS, JSON.stringify(members));
+                return members;
+            },
+
+            // -- Attendance Operations --
+            // Schema: { [date_string]: { [memberId]: 'present' | 'absent' | 'leave' } }
+            getAttendance: () => {
+                const data = localStorage.getItem(DB_KEYS.ATTENDANCE);
+                return data ? JSON.parse(data) : {};
+            },
+            saveAttendance: (date, records) => {
+                const allData = DataService.getAttendance();
+                allData[date] = records;
+                localStorage.setItem(DB_KEYS.ATTENDANCE, JSON.stringify(allData));
+                return allData;
+            },
+            
+            // Initialize with dummy data if empty
+            init: () => {
+                if (!localStorage.getItem(DB_KEYS.MEMBERS)) {
+                    const dummyMembers = [
+                        { id: '1', name: 'Alice Johnson', role: 'Developer', email: 'alice@example.com', joinedAt: new Date().toISOString() },
+                        { id: '2', name: 'Bob Smith', role: 'Designer', email: 'bob@example.com', joinedAt: new Date().toISOString() },
+                        { id: '3', name: 'Charlie Brown', role: 'Manager', email: 'charlie@example.com', joinedAt: new Date().toISOString() },
+                    ];
+                    localStorage.setItem(DB_KEYS.MEMBERS, JSON.stringify(dummyMembers));
+                }
+            }
+        };
+
+        // Initialize DB
+        DataService.init();
+
+        // --- COMPONENTS ---
+
+        // 1. Navbar
+        const Navbar = ({ activeTab, setActiveTab }) => (
+            <nav className="bg-white border-b border-gray-200 sticky top-0 z-50">
+                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                    <div className="flex justify-between h-16">
+                        <div className="flex items-center">
+                            <div className="flex-shrink-0 flex items-center text-blue-600 font-bold text-xl">
+                                <Icon name="activity" className="mr-2" />
+                                AdminTracker
+                            </div>
+                        </div>
+                        <div className="flex items-center space-x-1 sm:space-x-4">
+                            {[
+                                { id: 'members', label: 'Members', icon: 'users' },
+                                { id: 'attendance', label: 'Attendance', icon: 'calendar-check' },
+                                { id: 'reports', label: 'Reports', icon: 'bar-chart-2' }
+                            ].map(tab => (
+                                <button
+                                    key={tab.id}
+                                    onClick={() => setActiveTab(tab.id)}
+                                    className={`flex items-center px-3 py-2 rounded-md text-sm font-medium transition-colors duration-200 ${
+                                        activeTab === tab.id 
+                                        ? 'bg-blue-50 text-blue-700' 
+                                        : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50'
+                                    }`}
+                                >
+                                    <Icon name={tab.icon} size={16} className="mr-0 sm:mr-2" />
+                                    <span className="hidden sm:inline">{tab.label}</span>
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                </div>
+            </nav>
+        );
+
+        // 2. Members View
+        const MembersView = () => {
+            const [members, setMembers] = useState([]);
+            const [isModalOpen, setIsModalOpen] = useState(false);
+            const [editingMember, setEditingMember] = useState(null);
+            
+            // Form State
+            const [formData, setFormData] = useState({ name: '', role: '', email: '' });
+
+            useEffect(() => {
+                setMembers(DataService.getMembers());
+                lucide.createIcons();
+            }, []);
+
+            useEffect(() => {
+                if (members.length) lucide.createIcons();
+            }, [members]);
+
+            const handleSubmit = (e) => {
+                e.preventDefault();
+                if(!formData.name || !formData.role) return;
+                
+                const updatedList = DataService.saveMember({ ...formData, id: editingMember?.id });
+                setMembers(updatedList);
+                closeModal();
+            };
+
+            const handleDelete = (id) => {
+                if(confirm('Are you sure you want to remove this member?')) {
+                    setMembers(DataService.deleteMember(id));
+                }
+            };
+
+            const openModal = (member = null) => {
+                setEditingMember(member);
+                setFormData(member ? { name: member.name, role: member.role, email: member.email } : { name: '', role: '', email: '' });
+                setIsModalOpen(true);
+            };
+
+            const closeModal = () => {
+                setIsModalOpen(false);
+                setEditingMember(null);
+            };
+
+            return (
+                <div className="fade-in space-y-6">
+                    <div className="flex justify-between items-center">
+                        <h2 className="text-2xl font-bold text-gray-800">Team Members</h2>
+                        <button onClick={() => openModal()} className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg flex items-center transition shadow-sm">
+                            <Icon name="plus" size={18} className="mr-2" />
+                            Add Member
+                        </button>
+                    </div>
+
+                    {members.length === 0 ? (
+                        <div className="text-center py-12 bg-white rounded-lg border border-dashed border-gray-300">
+                            <Icon name="users" size={48} className="mx-auto text-gray-300 mb-4" />
+                            <p className="text-gray-500">No members found. Add your first team member!</p>
+                        </div>
+                    ) : (
+                        <div className="bg-white shadow-sm rounded-lg overflow-hidden border border-gray-200">
+                            <div className="overflow-x-auto">
+                                <table className="min-w-full divide-y divide-gray-200">
+                                    <thead className="bg-gray-50">
+                                        <tr>
+                                            <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Name</th>
+                                            <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Role</th>
+                                            <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider hidden sm:table-cell">Email</th>
+                                            <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="bg-white divide-y divide-gray-200">
+                                        {members.map(member => (
+                                            <tr key={member.id} className="hover:bg-gray-50 transition">
+                                                <td className="px-6 py-4 whitespace-nowrap">
+                                                    <div className="flex items-center">
+                                                        <div className="h-8 w-8 rounded-full bg-blue-100 flex items-center justify-center text-blue-600 font-bold mr-3">
+                                                            {member.name.charAt(0)}
+                                                        </div>
+                                                        <div className="text-sm font-medium text-gray-900">{member.name}</div>
+                                                    </div>
+                                                </td>
+                                                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{member.role}</td>
+                                                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 hidden sm:table-cell">{member.email || '-'}</td>
+                                                <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                                                    <button onClick={() => openModal(member)} className="text-indigo-600 hover:text-indigo-900 mr-4">Edit</button>
+                                                    <button onClick={() => handleDelete(member.id)} className="text-red-600 hover:text-red-900">Delete</button>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Modal */}
+                    {isModalOpen && (
+                        <div className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4">
+                            <div className="bg-white rounded-lg shadow-xl max-w-md w-full p-6 animate-fade-in">
+                                <h3 className="text-lg font-bold mb-4">{editingMember ? 'Edit Member' : 'Add New Member'}</h3>
+                                <form onSubmit={handleSubmit} className="space-y-4">
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700">Full Name</label>
+                                        <input 
+                                            required
+                                            type="text" 
+                                            className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:outline-none focus:ring-blue-500 focus:border-blue-500"
+                                            value={formData.name}
+                                            onChange={e => setFormData({...formData, name: e.target.value})}
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700">Role</label>
+                                        <input 
+                                            required
+                                            type="text" 
+                                            className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:outline-none focus:ring-blue-500 focus:border-blue-500"
+                                            value={formData.role}
+                                            onChange={e => setFormData({...formData, role: e.target.value})}
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700">Email (Optional)</label>
+                                        <input 
+                                            type="email" 
+                                            className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:outline-none focus:ring-blue-500 focus:border-blue-500"
+                                            value={formData.email}
+                                            onChange={e => setFormData({...formData, email: e.target.value})}
+                                        />
+                                    </div>
+                                    <div className="flex justify-end space-x-3 mt-6">
+                                        <button type="button" onClick={closeModal} className="px-4 py-2 border border-gray-300 rounded-md text-gray-700 hover:bg-gray-50">Cancel</button>
+                                        <button type="submit" className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700">Save</button>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        // 3. Attendance View
+        const AttendanceView = () => {
+            const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+            const [members, setMembers] = useState([]);
+            const [records, setRecords] = useState({}); // { memberId: status }
+            const [loading, setLoading] = useState(false);
+            const [saveStatus, setSaveStatus] = useState('');
+
+            useEffect(() => {
+                const mems = DataService.getMembers();
+                setMembers(mems);
+                loadAttendance(date, mems);
+                lucide.createIcons();
+            }, [date]);
+
+            const loadAttendance = (selectedDate, currentMembers) => {
+                const allAttendance = DataService.getAttendance();
+                const daysRecords = allAttendance[selectedDate] || {};
+                
+                // Initialize missing records with 'unmarked' or null
+                const newRecords = {};
+                currentMembers.forEach(m => {
+                    newRecords[m.id] = daysRecords[m.id] || 'absent'; // Default to absent if not marked? Or maybe null. Let's default to absent for speed as per prompt "one click"
+                });
+                
+                // If it was truly empty, maybe we set them all to 'present' initially? 
+                // Let's stick to what was saved, or default 'absent' if fresh.
+                setRecords(newRecords);
+            };
+
+            const toggleStatus = (memberId) => {
+                setRecords(prev => ({
+                    ...prev,
+                    [memberId]: prev[memberId] === 'present' ? 'absent' : 'present'
+                }));
+            };
+
+            const markAll = (status) => {
+                const newRecords = {};
+                members.forEach(m => newRecords[m.id] = status);
+                setRecords(newRecords);
+            };
+
+            const handleSave = () => {
+                setLoading(true);
+                // Simulate network delay
+                setTimeout(() => {
+                    DataService.saveAttendance(date, records);
+                    setLoading(false);
+                    setSaveStatus('Saved successfully!');
+                    setTimeout(() => setSaveStatus(''), 3000);
+                }, 500);
+            };
+
+            return (
+                <div className="fade-in space-y-6">
+                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                        <h2 className="text-2xl font-bold text-gray-800">Daily Attendance</h2>
+                        <div className="flex items-center space-x-2 bg-white p-1 rounded-md border border-gray-300">
+                            <input 
+                                type="date" 
+                                value={date} 
+                                onChange={e => setDate(e.target.value)}
+                                className="border-none focus:ring-0 text-gray-700 bg-transparent"
+                            />
+                        </div>
+                    </div>
+
+                    <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
+                        <div className="flex justify-between items-center mb-6">
+                            <div className="text-sm text-gray-500">
+                                Marking for: <span className="font-semibold text-gray-800">{new Date(date).toDateString()}</span>
+                            </div>
+                            <div className="space-x-2">
+                                <button onClick={() => markAll('present')} className="text-xs sm:text-sm text-green-700 bg-green-50 hover:bg-green-100 px-3 py-1 rounded-full border border-green-200 transition">Mark All Present</button>
+                                <button onClick={() => markAll('absent')} className="text-xs sm:text-sm text-red-700 bg-red-50 hover:bg-red-100 px-3 py-1 rounded-full border border-red-200 transition">Mark All Absent</button>
+                            </div>
+                        </div>
+
+                        {members.length === 0 ? (
+                            <p className="text-gray-500 text-center py-8">No members to mark. Add members first.</p>
+                        ) : (
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                                {members.map(member => (
+                                    <div 
+                                        key={member.id} 
+                                        onClick={() => toggleStatus(member.id)}
+                                        className={`cursor-pointer p-4 rounded-lg border-2 transition-all duration-200 flex items-center justify-between group ${
+                                            records[member.id] === 'present' 
+                                            ? 'border-green-500 bg-green-50' 
+                                            : 'border-red-200 bg-white hover:border-red-300'
+                                        }`}
+                                    >
+                                        <div className="flex items-center">
+                                            <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold mr-3 ${
+                                                records[member.id] === 'present' ? 'bg-green-200 text-green-700' : 'bg-gray-100 text-gray-500'
+                                            }`}>
+                                                {member.name.charAt(0)}
+                                            </div>
+                                            <div>
+                                                <p className="font-semibold text-gray-900">{member.name}</p>
+                                                <p className="text-xs text-gray-500">{member.role}</p>
+                                            </div>
+                                        </div>
+                                        <div className={`transform transition-transform ${records[member.id] === 'present' ? 'scale-110' : 'scale-100 opacity-50'}`}>
+                                            {records[member.id] === 'present' ? (
+                                                <Icon name="check-circle" className="text-green-600" />
+                                            ) : (
+                                                <Icon name="x-circle" className="text-red-400 group-hover:text-red-500" />
+                                            )}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+
+                        <div className="mt-8 flex items-center justify-between border-t pt-6">
+                            <div className="text-sm font-medium text-green-600 h-6">
+                                {saveStatus}
+                            </div>
+                            <button 
+                                onClick={handleSave} 
+                                disabled={members.length === 0}
+                                className="bg-blue-600 hover:bg-blue-700 text-white px-8 py-3 rounded-lg font-semibold shadow-md transition transform active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center"
+                            >
+                                <Icon name="save" className="mr-2" size={18} />
+                                {loading ? 'Saving...' : 'Save Records'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // 4. Reports View
+        const ReportsView = () => {
+            const [dateRange, setDateRange] = useState({
+                start: new Date(new Date().setDate(new Date().getDate() - 7)).toISOString().split('T')[0], // Last 7 days
+                end: new Date().toISOString().split('T')[0]
+            });
+            const [stats, setStats] = useState({ memberStats: [], dailyStats: [], overallRate: 0 });
+
+            useEffect(() => {
+                generateReport();
+                lucide.createIcons();
+            }, [dateRange]);
+
+            const generateReport = () => {
+                const members = DataService.getMembers();
+                const allAttendance = DataService.getAttendance();
+                
+                // Helper to get array of dates between start and end
+                const getDates = (start, end) => {
+                    const arr = [];
+                    let dt = new Date(start);
+                    const endDt = new Date(end);
+                    while (dt <= endDt) {
+                        arr.push(new Date(dt).toISOString().split('T')[0]);
+                        dt.setDate(dt.getDate() + 1);
+                    }
+                    return arr;
+                };
+
+                const rangeDates = getDates(dateRange.start, dateRange.end);
+                
+                // 1. Daily Stats (for Chart)
+                const dailyStats = rangeDates.map(date => {
+                    const dayRecord = allAttendance[date] || {};
+                    let presentCount = 0;
+                    let totalCount = 0;
+                    
+                    // Only count members that existed (simplified: count all current members for the report)
+                    members.forEach(m => {
+                        if (dayRecord[m.id] === 'present') presentCount++;
+                        totalCount++;
+                    });
+
+                    return {
+                        date: new Date(date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
+                        attendance: presentCount,
+                        absent: totalCount - presentCount,
+                        rate: totalCount > 0 ? (presentCount / totalCount) * 100 : 0
+                    };
+                });
+
+                // 2. Member Stats (for List)
+                let totalPresentEvents = 0;
+                let totalPossibleEvents = 0;
+
+                const memberStats = members.map(m => {
+                    let presentDays = 0;
+                    rangeDates.forEach(date => {
+                        const dayRecord = allAttendance[date] || {};
+                        if (dayRecord[m.id] === 'present') presentDays++;
+                    });
+                    
+                    const rate = rangeDates.length > 0 ? (presentDays / rangeDates.length) * 100 : 0;
+                    totalPresentEvents += presentDays;
+                    totalPossibleEvents += rangeDates.length;
+
+                    return { ...m, presentDays, totalDays: rangeDates.length, rate };
+                });
+                
+                // Sort by attendance rate (best first)
+                memberStats.sort((a, b) => b.rate - a.rate);
+
+                const overallRate = totalPossibleEvents > 0 ? (totalPresentEvents / totalPossibleEvents) * 100 : 0;
+
+                setStats({ dailyStats, memberStats, overallRate });
+            };
+
+            return (
+                <div className="fade-in space-y-6">
+                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                        <h2 className="text-2xl font-bold text-gray-800">Attendance Dashboard</h2>
+                        <div className="flex items-center space-x-2 bg-white p-2 rounded-lg border border-gray-200 shadow-sm">
+                            <input 
+                                type="date" 
+                                value={dateRange.start}
+                                onChange={e => setDateRange({...dateRange, start: e.target.value})}
+                                className="text-sm border-gray-300 rounded-md focus:ring-blue-500 focus:border-blue-500"
+                            />
+                            <span className="text-gray-400">to</span>
+                            <input 
+                                type="date" 
+                                value={dateRange.end}
+                                onChange={e => setDateRange({...dateRange, end: e.target.value})}
+                                className="text-sm border-gray-300 rounded-md focus:ring-blue-500 focus:border-blue-500"
+                            />
+                        </div>
+                    </div>
+
+                    {/* Summary Cards */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                        <div className="bg-white p-6 rounded-lg shadow-sm border border-gray-200">
+                            <div className="flex items-center justify-between">
+                                <div>
+                                    <p className="text-sm font-medium text-gray-500">Overall Attendance</p>
+                                    <p className="text-3xl font-bold text-gray-900 mt-1">{stats.overallRate.toFixed(1)}%</p>
+                                </div>
+                                <div className="p-3 bg-blue-50 rounded-full text-blue-600">
+                                    <Icon name="bar-chart" />
+                                </div>
+                            </div>
+                        </div>
+                        <div className="bg-white p-6 rounded-lg shadow-sm border border-gray-200">
+                            <div className="flex items-center justify-between">
+                                <div>
+                                    <p className="text-sm font-medium text-gray-500">Days Tracked</p>
+                                    <p className="text-3xl font-bold text-gray-900 mt-1">{stats.dailyStats.length}</p>
+                                </div>
+                                <div className="p-3 bg-purple-50 rounded-full text-purple-600">
+                                    <Icon name="calendar" />
+                                </div>
+                            </div>
+                        </div>
+                        <div className="bg-white p-6 rounded-lg shadow-sm border border-gray-200">
+                            <div className="flex items-center justify-between">
+                                <div>
+                                    <p className="text-sm font-medium text-gray-500">Active Members</p>
+                                    <p className="text-3xl font-bold text-gray-900 mt-1">{stats.memberStats.length}</p>
+                                </div>
+                                <div className="p-3 bg-green-50 rounded-full text-green-600">
+                                    <Icon name="users" />
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Chart Section */}
+                    <div className="bg-white p-6 rounded-lg shadow-sm border border-gray-200">
+                        <h3 className="text-lg font-bold text-gray-800 mb-6">Attendance Trends</h3>
+                        <div className="h-72 w-full">
+                            <ResponsiveContainer width="100%" height="100%">
+                                <BarChart data={stats.dailyStats} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                                    <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{fontSize: 12, fill: '#6b7280'}} dy={10} />
+                                    <YAxis axisLine={false} tickLine={false} tick={{fontSize: 12, fill: '#6b7280'}} />
+                                    <Tooltip 
+                                        cursor={{fill: '#f3f4f6'}}
+                                        contentStyle={{borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)'}} 
+                                    />
+                                    <Bar dataKey="attendance" name="Present" fill="#3b82f6" radius={[4, 4, 0, 0]} barSize={40} />
+                                </BarChart>
+                            </ResponsiveContainer>
+                        </div>
+                    </div>
+
+                    {/* Member Performance List */}
+                    <div className="bg-white shadow-sm rounded-lg overflow-hidden border border-gray-200">
+                        <div className="px-6 py-4 border-b border-gray-200 bg-gray-50">
+                            <h3 className="text-lg font-bold text-gray-800">Member Performance</h3>
+                        </div>
+                        <div className="overflow-x-auto">
+                            <table className="min-w-full divide-y divide-gray-200">
+                                <thead className="bg-gray-50">
+                                    <tr>
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Member</th>
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Present Days</th>
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Attendance Rate</th>
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="bg-white divide-y divide-gray-200">
+                                    {stats.memberStats.map((stat, idx) => (
+                                        <tr key={idx} className="hover:bg-gray-50">
+                                            <td className="px-6 py-4 whitespace-nowrap font-medium text-gray-900">{stat.name}</td>
+                                            <td className="px-6 py-4 whitespace-nowrap text-gray-500">{stat.presentDays} / {stat.totalDays}</td>
+                                            <td className="px-6 py-4 whitespace-nowrap">
+                                                <div className="flex items-center">
+                                                    <span className="mr-2 text-sm text-gray-700">{stat.rate.toFixed(0)}%</span>
+                                                    <div className="w-24 h-2 bg-gray-200 rounded-full overflow-hidden">
+                                                        <div 
+                                                            className={`h-full rounded-full ${stat.rate >= 80 ? 'bg-green-500' : stat.rate >= 50 ? 'bg-yellow-400' : 'bg-red-500'}`} 
+                                                            style={{ width: `${stat.rate}%` }}
+                                                        ></div>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                            <td className="px-6 py-4 whitespace-nowrap">
+                                                <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${
+                                                    stat.rate >= 80 ? 'bg-green-100 text-green-800' : stat.rate >= 50 ? 'bg-yellow-100 text-yellow-800' : 'bg-red-100 text-red-800'
+                                                }`}>
+                                                    {stat.rate >= 80 ? 'Excellent' : stat.rate >= 50 ? 'Average' : 'Low'}
+                                                </span>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // 5. Main App Container
+        const App = () => {
+            const [activeTab, setActiveTab] = useState('members');
+
+            return (
+                <div className="min-h-screen bg-gray-100 text-gray-900 font-sans">
+                    <Navbar activeTab={activeTab} setActiveTab={setActiveTab} />
+                    
+                    <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+                        {activeTab === 'members' && <MembersView />}
+                        {activeTab === 'attendance' && <AttendanceView />}
+                        {activeTab === 'reports' && <ReportsView />}
+                    </main>
+                </div>
+            );
+        };
+
+        // Render
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
+
